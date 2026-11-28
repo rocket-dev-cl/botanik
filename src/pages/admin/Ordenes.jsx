@@ -1,24 +1,27 @@
 /**
  * Botanik — Historial de ordenes (boletas).
- * Lista las ordenes de la mas reciente a la mas antigua, con filtro por estado
- * y busqueda por numero o cliente.
+ * GET /api/v1/boletas devuelve las ordenes de la mas reciente a la mas antigua.
+ * Se piden una vez al abrir la pantalla; el filtro por estado y la busqueda se
+ * aplican sobre esa lista sin volver a llamar a la API.
+ * La ven el administrador y el vendedor.
  */
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { db } from "../../services/db.js";
 import { formatearPrecio, fechaLegible } from "../../services/formato.js";
+import { useCarga } from "../../services/useCarga.js";
+import EstadoCarga from "../../components/EstadoCarga.jsx";
 import { coincide, nombreEstado } from "./utilidades.js";
 
 export default function Ordenes() {
   const [busqueda, setBusqueda] = useState("");
   const [estado, setEstado] = useState("");
+  const carga = useCarga(() => db.listarOrdenes(), []);
 
-  const ordenes = db.getOrdenes()
-    .filter((orden) =>
-      (estado === "" || orden.estado === estado) &&
-      coincide(orden, ["numero", "clienteNombre", "clienteCorreo"], busqueda))
-    .sort((a, b) => (a.fecha < b.fecha ? 1 : -1));
+  const ordenes = (carga.datos || []).filter((orden) =>
+    (estado === "" || orden.estado === estado) &&
+    coincide(orden, ["numero", "clienteNombre", "clienteCorreo"], busqueda));
 
   return (
     <>
@@ -45,6 +48,7 @@ export default function Ordenes() {
         </div>
       </form>
 
+      <EstadoCarga cargando={carga.cargando} error={carga.error} onReintentar={carga.recargar} texto="Cargando ordenes...">
       <div className="bt-tabla-envoltorio">
         <table className="table bt-tabla">
           <caption className="visually-hidden">Ordenes de compra</caption>
@@ -78,6 +82,7 @@ export default function Ordenes() {
         </table>
       </div>
       <p className="text-body-secondary small" role="status">{ordenes.length} ordenes</p>
+      </EstadoCarga>
     </>
   );
 }
