@@ -1,11 +1,13 @@
 /**
  * Botanik — Compra exitosa.
  *
- * Lee la orden desde db usando el numero de la URL, no desde la memoria del
- * checkout: asi el resumen sigue disponible si el cliente recarga la pagina.
+ * La boleta llega desde el checkout (la devolvio la API al registrar la
+ * compra). Tambien queda guardada en la pestana, para que el resumen siga
+ * disponible si el cliente recarga la pagina: un invitado no tiene permiso
+ * para volver a pedirla al servidor.
  */
 
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import FormularioEnvio from "../../components/FormularioEnvio.jsx";
 import TablaLineas from "../../components/TablaLineas.jsx";
 import NoEncontrado from "./NoEncontrado.jsx";
@@ -31,7 +33,9 @@ function datosDeOrden(orden) {
 
 export default function CompraExitosa() {
   const { numero } = useParams();
-  const orden = db.getOrden(numero);
+  const ubicacion = useLocation();
+  const desdeCheckout = ubicacion.state && ubicacion.state.orden;
+  const orden = desdeCheckout && desdeCheckout.numero === numero ? desdeCheckout : db.ultimaCompra(numero);
 
   if (!orden) {
     return <NoEncontrado />;

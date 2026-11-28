@@ -2,9 +2,12 @@
  * Botanik — Checkout (paso de pago).
  *
  * El cliente revisa lo que compra, completa sus datos y la direccion de
- * entrega, y paga. Si inicio sesion, los datos se completan solos a partir de
- * su registro. Segun lo que responda pago.procesar() se navega a la compra
- * exitosa o al pago fallido.
+ * entrega, y paga. Si inicio sesion, los datos se completan solos con lo que
+ * entrego la API al iniciar sesion, y la boleta queda asociada a su cuenta
+ * (el token viaja en la solicitud). Sin sesion, la compra es como invitado.
+ *
+ * pago.procesar() envia la compra a POST /api/v1/boletas. Segun lo que
+ * responda se navega a la compra exitosa o al pago fallido.
  */
 
 import { useState } from "react";
@@ -15,7 +18,6 @@ import { useCarrito } from "../../context/CarritoContext.jsx";
 import { useSesion } from "../../context/SesionContext.jsx";
 import { Validaciones, validarFormulario } from "../../services/validaciones.js";
 import { formatearPrecio } from "../../services/formato.js";
-import { db } from "../../services/db.js";
 import { pago } from "../../services/pago.js";
 
 const REGLAS = {
@@ -34,7 +36,7 @@ function datosIniciales(usuario, anteriores) {
     return anteriores;
   }
 
-  const registro = usuario ? db.getUsuario(usuario.run) : null;
+  const registro = usuario;
 
   return {
     run: registro ? registro.run : "",
@@ -59,6 +61,7 @@ export default function Checkout() {
   const [valores, setValores] = useState(() => datosIniciales(usuario, anteriores));
   const [errores, setErrores] = useState({});
   const [simularRechazo, setSimularRechazo] = useState(false);
+  const [pagando, setPagando] = useState(false);
 
   function cambiar(campo, valor) {
     setValores((actuales) => ({ ...actuales, [campo]: valor }));
@@ -85,7 +88,7 @@ export default function Checkout() {
     cantidad: linea.cantidad
   }));
 
-  function pagar(evento) {
+  async function pagar(evento) {
     evento.preventDefault();
     const encontrados = validarFormulario(valores, REGLAS);
     setErrores(encontrados);
@@ -103,11 +106,12 @@ export default function Checkout() {
       total: carrito.total
     };
 
-    const respuesta = pago.procesar({ ...compra, simularRechazo });
+    setPagando(true);
+    const respuesta = await pago.procesar({ ...compra, simularRechazo });
 
     if (respuesta.ok) {
       carrito.vaciar();
-      navegar("/compra/exitosa/" + respuesta.orden.numero);
+      navegar("/compra/exitosa/" + respuesta.orden.numero, { state: { orden: respuesta.orden } });
     } else {
       navegar("/compra/fallida", { state: { ...compra, motivo: respuesta.motivo } });
     }
@@ -143,7 +147,9 @@ export default function Checkout() {
               </div>
 
               <div className="text-end">
-                <button className="btn btn-success btn-lg" type="submit">Pagar ahora {formatearPrecio(carrito.total)}</button>
+                <button className="btn btn-success btn-lg" type="submit" disabled={pagando}>
+                  {pagando ? "Procesando el pago..." : "Pagar ahora " + formatearPrecio(carrito.total)}
+                </button>
               </div>
             </form>
           </div>
