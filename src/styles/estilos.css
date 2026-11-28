@@ -855,3 +855,17 @@ img { max-width: 100%; }
 .bt-categoria-foto.activa {
   outline: 2px solid var(--bt-verde-700);
 }
+
+/* ------------------------------------------------------------------ Cargas
+   Mientras llega una respuesta de la API. */
+.bt-cargando {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1rem;
+  color: var(--bs-secondary-color);
+}
+
+.bt-cargando-pagina {
+  min-height: 60vh;
+}
