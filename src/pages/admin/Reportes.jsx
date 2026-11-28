@@ -1,12 +1,14 @@
 /**
  * Botanik — Reportes de ventas.
  *
- * Todo se calcula en el momento a partir de las ordenes guardadas. Las
- * canceladas no cuentan como venta. Tablas simples, sin graficos.
+ * Se piden las ordenes a la API y todo se calcula en el navegador a partir de
+ * ellas. Las canceladas no cuentan como venta. Tablas simples, sin graficos.
  */
 
 import { db } from "../../services/db.js";
 import { formatearPrecio } from "../../services/formato.js";
+import { useCarga } from "../../services/useCarga.js";
+import EstadoCarga from "../../components/EstadoCarga.jsx";
 import { nombreCategoria } from "./utilidades.js";
 
 /* Suma un monto bajo una clave: { plantas: 50000, maceteros: 12000 } */
@@ -17,7 +19,8 @@ function acumular(mapa, clave, cantidad, monto) {
 }
 
 export default function Reportes() {
-  const ordenes = db.getOrdenes();
+  const carga = useCarga(() => db.listarOrdenes(), []);
+  const ordenes = carga.datos || [];
   const validas = ordenes.filter((orden) => orden.estado !== "cancelada");
   const productos = db.getProductos();
 
@@ -57,6 +60,7 @@ export default function Reportes() {
         </div>
       </div>
 
+      <EstadoCarga cargando={carga.cargando} error={carga.error} onReintentar={carga.recargar} texto="Calculando reportes...">
       <div className="row g-3 mb-4">
         <div className="col-12 col-md-4">
           <div className="bt-tarjeta-indicador"><strong>{formatearPrecio(totalVendido)}</strong><span>vendido (sin canceladas)</span></div>
@@ -118,6 +122,7 @@ export default function Reportes() {
           </div>
         </section>
       </div>
+      </EstadoCarga>
     </>
   );
 }
