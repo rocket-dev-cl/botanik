@@ -144,6 +144,7 @@
 }
 
 .bt-admin-salir {
+  display: block;
   background: none;
   border: 0;
   color: var(--bt-verde-300);
@@ -499,4 +500,12 @@
   .bt-admin-form {
     padding: 1.25rem;
   }
+}
+
+/* Foto en la ficha de producto del administrador. */
+.bt-admin-foto {
+  border: 1px solid var(--bs-border-color);
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  width: 100%;
 }

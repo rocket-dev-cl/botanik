@@ -1,23 +1,24 @@
 /**
  * Botanik — Esqueleto del administrador.
  *
- * Menu lateral, contenido y pie. Las opciones del menu dependen del perfil: el
- * vendedor no ve las que no puede usar. Igual que en la entrega 1, la opcion
- * ajena al rol no se deshabilita, directamente no se dibuja.
+ * Menu lateral, contenido y pie. Cada opcion declara el permiso que exige y
+ * solo se dibujan las que el perfil tiene (services/permisos.js). Igual que en
+ * la entrega 1, la opcion ajena al rol no se deshabilita: no existe en el DOM.
+ * El vendedor ve unicamente Ordenes y Productos, como pide el Anexo 1.
  */
 
 import { NavLink, Outlet, Link, useNavigate } from "react-router-dom";
 import { useSesion } from "../context/SesionContext.jsx";
 
 const OPCIONES = [
-  { ruta: "/admin", texto: "Dashboard", perfiles: ["administrador", "vendedor"], exacta: true },
-  { ruta: "/admin/ordenes", texto: "Ordenes", perfiles: ["administrador", "vendedor"] },
-  { ruta: "/admin/productos", texto: "Productos", perfiles: ["administrador", "vendedor"], exacta: true },
-  { ruta: "/admin/productos-criticos", texto: "Productos criticos", perfiles: ["administrador", "vendedor"] },
-  { ruta: "/admin/categorias", texto: "Categorias", perfiles: ["administrador"] },
-  { ruta: "/admin/usuarios", texto: "Usuarios", perfiles: ["administrador"] },
-  { ruta: "/admin/reportes", texto: "Reportes", perfiles: ["administrador"] },
-  { ruta: "/admin/perfil", texto: "Perfil", perfiles: ["administrador", "vendedor"] }
+  { ruta: "/admin", texto: "Dashboard", permiso: "dashboard.ver", exacta: true },
+  { ruta: "/admin/ordenes", texto: "Ordenes", permiso: "ordenes.ver" },
+  { ruta: "/admin/productos", texto: "Productos", permiso: "productos.ver" },
+  { ruta: "/admin/productos-criticos", texto: "Productos criticos", permiso: "productos.gestionar" },
+  { ruta: "/admin/categorias", texto: "Categorias", permiso: "categorias.gestionar" },
+  { ruta: "/admin/usuarios", texto: "Usuarios", permiso: "usuarios.gestionar" },
+  { ruta: "/admin/reportes", texto: "Reportes", permiso: "reportes.ver" },
+  { ruta: "/admin/perfil", texto: "Perfil", permiso: "perfil.editar" }
 ];
 
 const NOMBRES_PERFIL = {
@@ -26,15 +27,17 @@ const NOMBRES_PERFIL = {
 };
 
 export default function AdminLayout() {
-  const { usuario, cerrarSesion } = useSesion();
+  const { usuario, cerrarSesion, puede } = useSesion();
   const navegar = useNavigate();
 
-  const opciones = OPCIONES.filter((opcion) => opcion.perfiles.includes(usuario.tipo));
+  const opciones = OPCIONES.filter((opcion) => puede(opcion.permiso));
   const iniciales = (usuario.nombre.charAt(0) + usuario.apellidos.charAt(0)).toUpperCase();
 
-  function salir() {
-    cerrarSesion();
+  /* Primero se sale de la pagina actual y despues se cierra la sesion: al reves,
+     la ruta protegida alcanzaria a mandar al login con un destino viejo. */
+  async function salir() {
     navegar("/");
+    await cerrarSesion();
   }
 
   return (

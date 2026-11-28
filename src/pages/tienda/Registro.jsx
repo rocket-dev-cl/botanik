@@ -2,8 +2,9 @@
  * Botanik — Registro de usuario.
  *
  * Mismo patron que el login: un objeto de estado con todos los campos, un mapa
- * de reglas y un objeto de errores. Las reglas que dependen de los datos (RUN
- * o correo repetido) se arman aca, sobre las reglas base de validaciones.js.
+ * de reglas y un objeto de errores. Las reglas de formato se revisan aca; las
+ * que dependen de los datos (RUN o correo ya registrados) las responde la API
+ * con un 409 que indica el campo, y el mensaje aparece junto a ese campo.
  */
 
 import { useState } from "react";
@@ -11,7 +12,6 @@ import { Link, useNavigate } from "react-router-dom";
 import CampoTexto from "../../components/CampoTexto.jsx";
 import SelectRegionComuna from "../../components/SelectRegionComuna.jsx";
 import { Validaciones, validarFormulario } from "../../services/validaciones.js";
-import { db } from "../../services/db.js";
 import { useSesion } from "../../context/SesionContext.jsx";
 import { useNotificacion } from "../../context/NotificacionContext.jsx";
 
@@ -30,23 +30,11 @@ const VACIO = {
 };
 
 const REGLAS = {
-  run(valor) {
-    const base = Validaciones.run(valor);
-    if (base.valido && db.getUsuario(valor.trim().toUpperCase())) {
-      return { valido: false, mensaje: "Ya existe una cuenta con ese RUN." };
-    }
-    return base;
-  },
+  run: Validaciones.run,
   nombre: Validaciones.nombre,
   apellidos: Validaciones.apellidos,
   fechaNacimiento: Validaciones.fechaNacimiento,
-  correo(valor) {
-    const base = Validaciones.correo(valor);
-    if (base.valido && db.buscarUsuarioPorCorreo(valor)) {
-      return { valido: false, mensaje: "Ya existe una cuenta con ese correo." };
-    }
-    return base;
-  },
+  correo: Validaciones.correo,
   contrasena: Validaciones.contrasena,
   confirmacion: (valor, valores) => Validaciones.confirmacion(valor, valores.contrasena),
   region: (valor) => Validaciones.seleccion(valor, "una region"),
@@ -58,7 +46,8 @@ const REGLAS = {
 export default function Registro() {
   const [valores, setValores] = useState(VACIO);
   const [errores, setErrores] = useState({});
-  const { iniciarSesion } = useSesion();
+  const [enviando, setEnviando] = useState(false);
+  const { registrar } = useSesion();
   const { notificar } = useNotificacion();
   const navegar = useNavigate();
 
@@ -68,7 +57,7 @@ export default function Registro() {
     setValores((actuales) => ({ ...actuales, [campo]: valor }));
   }
 
-  function enviar(evento) {
+  async function enviar(evento) {
     evento.preventDefault();
     const encontrados = validarFormulario(valores, REGLAS);
     setErrores(encontrados);
@@ -83,23 +72,25 @@ export default function Registro() {
       apellidos: valores.apellidos.trim(),
       correo: valores.correo.trim().toLowerCase(),
       telefono: valores.telefono.trim(),
+      contrasena: valores.contrasena,
       fechaNacimiento: valores.fechaNacimiento || null,
-      tipo: "cliente",
       region: valores.region,
       comuna: valores.comuna,
       direccion: valores.direccion.trim()
     };
 
-    const respuesta = db.crearUsuario(usuario);
+    setEnviando(true);
 
-    if (!respuesta.ok) {
-      notificar(respuesta.mensaje, "error");
-      return;
+    try {
+      // El servidor crea la cuenta como cliente y deja la sesion iniciada.
+      const creado = await registrar(usuario);
+      notificar("Cuenta creada. Bienvenido a Botanik, " + creado.nombre + ".", "exito");
+      navegar("/");
+    } catch (error) {
+      setErrores(error.errores || {});
+      notificar(error.mensaje || "No se pudo crear la cuenta.", "error");
+      setEnviando(false);
     }
-
-    iniciarSesion(usuario);
-    notificar("Cuenta creada. Bienvenido a Botanik, " + usuario.nombre + ".", "exito");
-    navegar("/");
   }
 
   return (
@@ -152,7 +143,9 @@ export default function Registro() {
                 <CampoTexto id="telefono" label="Telefono" type="tel" maxLength="15" placeholder="+56 9 1234 5678" ayuda="Opcional. Lo usamos solo para coordinar la entrega." value={valores.telefono} onChange={cambiar} error={errores.telefono} />
               </fieldset>
 
-              <button className="btn btn-primary btn-lg w-100" type="submit">Crear cuenta</button>
+              <button className="btn btn-primary btn-lg w-100" type="submit" disabled={enviando}>
+                {enviando ? "Creando la cuenta..." : "Crear cuenta"}
+              </button>
 
               <p className="text-center mt-3 mb-0">
                 Ya tienes cuenta? <Link to="/login">Inicia sesion</Link>
