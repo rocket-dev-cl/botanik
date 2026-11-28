@@ -1,17 +1,25 @@
 /**
  * Botanik — Crear y editar un usuario.
  *
- * Mismo criterio que el formulario de producto: con RUN en la URL edita y el
- * RUN queda fijo; sin RUN crea. db rechaza un RUN o un correo repetido y el
- * motivo se muestra en un aviso.
+ * Con RUN en la URL edita: primero pide el usuario a la API y despues dibuja
+ * el formulario con sus datos; el RUN queda fijo. Sin RUN crea.
+ *
+ * La contrasena es obligatoria al crear y opcional al editar: si se deja en
+ * blanco se conserva la actual. Nunca se muestra, porque el servidor solo
+ * guarda su hash.
+ *
+ * Si la API rechaza algo que el navegador no puede saber (RUN o correo ya
+ * registrados), responde con el campo y el mensaje aparece junto a ese input.
  */
 
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { db } from "../../services/db.js";
 import { Validaciones, validarFormulario } from "../../services/validaciones.js";
+import { useCarga } from "../../services/useCarga.js";
 import { useNotificacion } from "../../context/NotificacionContext.jsx";
 import CampoTexto from "../../components/CampoTexto.jsx";
+import EstadoCarga from "../../components/EstadoCarga.jsx";
 import SelectRegionComuna from "../../components/SelectRegionComuna.jsx";
 import { PERFILES } from "./utilidades.js";
 
@@ -20,6 +28,7 @@ const VACIO = {
   nombre: "",
   apellidos: "",
   correo: "",
+  contrasena: "",
   fechaNacimiento: "",
   tipo: "cliente",
   region: "",
@@ -27,29 +36,29 @@ const VACIO = {
   direccion: ""
 };
 
-const REGLAS = {
-  run: Validaciones.run,
-  nombre: Validaciones.nombre,
-  apellidos: Validaciones.apellidos,
-  correo: Validaciones.correo,
-  fechaNacimiento: Validaciones.fechaNacimiento,
-  tipo: (valor) => Validaciones.seleccion(valor, "un perfil"),
-  region: (valor) => Validaciones.seleccion(valor, "una region"),
-  comuna: (valor) => Validaciones.seleccion(valor, "una comuna"),
-  direccion: Validaciones.direccion
-};
+function reglas(editando) {
+  return {
+    run: Validaciones.run,
+    nombre: Validaciones.nombre,
+    apellidos: Validaciones.apellidos,
+    correo: Validaciones.correo,
+    contrasena: (valor) => (editando && String(valor).trim() === ""
+      ? { valido: true, mensaje: "" }
+      : Validaciones.contrasena(valor)),
+    fechaNacimiento: Validaciones.fechaNacimiento,
+    tipo: (valor) => Validaciones.seleccion(valor, "un perfil"),
+    region: (valor) => Validaciones.seleccion(valor, "una region"),
+    comuna: (valor) => Validaciones.seleccion(valor, "una comuna"),
+    direccion: Validaciones.direccion
+  };
+}
 
 export default function UsuarioForm() {
   const { run } = useParams();
-  const navegar = useNavigate();
-  const { notificar } = useNotificacion();
-  const existente = run ? db.getUsuario(run) : null;
   const editando = Boolean(run);
+  const carga = useCarga(() => (editando ? db.obtenerUsuario(run) : Promise.resolve(null)), [run]);
 
-  const [valores, setValores] = useState(existente ? { ...VACIO, ...existente, fechaNacimiento: existente.fechaNacimiento || "" } : VACIO);
-  const [errores, setErrores] = useState({});
-
-  if (editando && !existente) {
+  if (carga.error && carga.error.estado === 404) {
     return (
       <div className="bt-vacio">
         <h1 className="h4">No encontramos ese usuario</h1>
@@ -58,13 +67,31 @@ export default function UsuarioForm() {
     );
   }
 
+  return (
+    <EstadoCarga cargando={carga.cargando} error={carga.error} onReintentar={carga.recargar} texto="Cargando el usuario...">
+      <FormularioUsuario existente={carga.datos} />
+    </EstadoCarga>
+  );
+}
+
+function FormularioUsuario({ existente }) {
+  const editando = existente !== null;
+  const navegar = useNavigate();
+  const { notificar } = useNotificacion();
+
+  const [valores, setValores] = useState(existente
+    ? { ...VACIO, ...existente, contrasena: "", fechaNacimiento: existente.fechaNacimiento || "" }
+    : VACIO);
+  const [errores, setErrores] = useState({});
+  const [guardando, setGuardando] = useState(false);
+
   function cambiar(campo, valor) {
     setValores((actuales) => ({ ...actuales, [campo]: valor }));
   }
 
-  function guardar(evento) {
+  async function guardar(evento) {
     evento.preventDefault();
-    const encontrados = validarFormulario(valores, REGLAS);
+    const encontrados = validarFormulario(valores, reglas(editando));
     setErrores(encontrados);
 
     if (Object.keys(encontrados).length > 0) {
@@ -77,18 +104,24 @@ export default function UsuarioForm() {
       nombre: valores.nombre.trim(),
       apellidos: valores.apellidos.trim(),
       correo: valores.correo.trim().toLowerCase(),
+      // Vacio al editar: no se envia y el servidor conserva la contrasena actual.
+      contrasena: valores.contrasena === "" ? undefined : valores.contrasena,
       fechaNacimiento: valores.fechaNacimiento || null,
       direccion: valores.direccion.trim()
     };
 
+    setGuardando(true);
     const respuesta = editando
-      ? db.actualizarUsuario(run, usuario)
-      : db.crearUsuario(usuario);
+      ? await db.actualizarUsuario(existente.run, usuario)
+      : await db.crearUsuario(usuario);
+    setGuardando(false);
 
     notificar(respuesta.mensaje, respuesta.ok ? "exito" : "error");
 
     if (respuesta.ok) {
       navegar("/admin/usuarios");
+    } else {
+      setErrores(respuesta.errores);
     }
   }
 
@@ -134,6 +167,13 @@ export default function UsuarioForm() {
                   <option key={item.id} value={item.id}>{item.nombre}</option>
                 ))}
               </select>
+              {errores.tipo && <div className="invalid-feedback d-block">{errores.tipo}</div>}
+            </div>
+          </div>
+          <div className="row">
+            <div className="col-12 col-md-6">
+              <CampoTexto id="contrasena" label="Contrasena" type="password" value={valores.contrasena} onChange={cambiar} error={errores.contrasena} obligatorio={!editando} maxLength="10" autoComplete="new-password"
+                ayuda={editando ? "Dejala en blanco para mantener la actual." : "Entre 4 y 10 caracteres."} />
             </div>
           </div>
         </fieldset>
@@ -146,7 +186,7 @@ export default function UsuarioForm() {
 
         <div className="bt-admin-acciones-form">
           <Link className="btn btn-outline-secondary" to="/admin/usuarios">Cancelar</Link>
-          <button className="btn btn-primary" type="submit">{editando ? "Guardar cambios" : "Crear usuario"}</button>
+          <button className="btn btn-primary" type="submit" disabled={guardando}>{editando ? "Guardar cambios" : "Crear usuario"}</button>
         </div>
       </form>
     </>

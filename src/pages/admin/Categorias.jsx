@@ -1,7 +1,7 @@
 /**
  * Botanik — Listado de categorias.
- * Una categoria con productos no se puede eliminar: db lo rechaza y el motivo
- * se muestra en un aviso.
+ * Una categoria con productos no se puede eliminar: la API responde 409 y el
+ * motivo se muestra en un aviso.
  */
 
 import { useState } from "react";
@@ -17,10 +17,11 @@ export default function Categorias() {
   const categorias = db.getCategorias();
   const productos = db.getProductos();
 
-  function eliminar() {
-    const respuesta = db.eliminarCategoria(porEliminar.id);
-    notificar(respuesta.mensaje, respuesta.ok ? "exito" : "error");
+  async function eliminar() {
+    const id = porEliminar.id;
     setPorEliminar(null);
+    const respuesta = await db.eliminarCategoria(id);
+    notificar(respuesta.mensaje, respuesta.ok ? "exito" : "error");
   }
 
   return (

@@ -1,15 +1,18 @@
 /**
  * Botanik — Listado de usuarios.
- * Busqueda por RUN, nombre o correo y filtro por perfil. Desde cada fila se
- * edita el usuario o se ve su historial de compras.
+ * GET /api/v1/usuarios (solo administrador). Busqueda por RUN, nombre o
+ * correo y filtro por perfil sobre la lista recibida. Desde cada fila se edita
+ * el usuario o se ve su historial de compras.
  */
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { db } from "../../services/db.js";
+import { useCarga } from "../../services/useCarga.js";
 import { useSesion } from "../../context/SesionContext.jsx";
 import { useNotificacion } from "../../context/NotificacionContext.jsx";
 import ModalConfirmacion from "../../components/ModalConfirmacion.jsx";
+import EstadoCarga from "../../components/EstadoCarga.jsx";
 import { coincide, PERFILES } from "./utilidades.js";
 
 export default function Usuarios() {
@@ -18,15 +21,21 @@ export default function Usuarios() {
   const [busqueda, setBusqueda] = useState("");
   const [perfil, setPerfil] = useState("");
   const [porEliminar, setPorEliminar] = useState(null);
+  const carga = useCarga(() => db.listarUsuarios(), []);
 
-  const usuarios = db.getUsuarios().filter((usuario) =>
+  const usuarios = (carga.datos || []).filter((usuario) =>
     (perfil === "" || usuario.tipo === perfil) &&
     coincide(usuario, ["run", "nombre", "apellidos", "correo"], busqueda));
 
-  function eliminar() {
-    const respuesta = db.eliminarUsuario(porEliminar.run);
-    notificar(respuesta.mensaje, respuesta.ok ? "exito" : "error");
+  async function eliminar() {
+    const run = porEliminar.run;
     setPorEliminar(null);
+    const respuesta = await db.eliminarUsuario(run);
+    notificar(respuesta.mensaje, respuesta.ok ? "exito" : "error");
+
+    if (respuesta.ok) {
+      carga.setDatos(carga.datos.filter((usuario) => usuario.run !== run));
+    }
   }
 
   return (
@@ -55,6 +64,7 @@ export default function Usuarios() {
         </div>
       </form>
 
+      <EstadoCarga cargando={carga.cargando} error={carga.error} onReintentar={carga.recargar} texto="Cargando usuarios...">
       <div className="bt-tabla-envoltorio">
         <table className="table bt-tabla">
           <caption className="visually-hidden">Usuarios del sistema</caption>
@@ -93,6 +103,7 @@ export default function Usuarios() {
         </table>
       </div>
       <p className="text-body-secondary small" role="status">{usuarios.length} usuarios</p>
+      </EstadoCarga>
 
       <ModalConfirmacion
         abierto={porEliminar !== null}
