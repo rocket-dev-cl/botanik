@@ -1,33 +1,41 @@
 /**
- * Botanik — Fuente de datos simulada.
+ * Botanik — Fuente de datos del frontend.
  *
- * Hace el papel de una base de datos: cada coleccion parte de su arreglo en
- * src/data/ y, desde la primera escritura, vive en localStorage. Leer, crear,
- * actualizar y eliminar pasa siempre por aca, nunca por el arreglo directo, asi
- * que un cambio hecho en el administrador se ve de inmediato en la tienda.
+ * En la entrega 2 este archivo simulaba una base de datos con localStorage.
+ * Ahora es la capa que habla con la API REST de Spring Boot: los componentes
+ * siguen llamando db.getProductos() o db.crearProducto() y no saben si los
+ * datos vienen de un arreglo o de un servidor.
  *
- * Se exporta como un objeto (db.getProductos(), db.crearProducto()...) y no
- * como funciones sueltas a proposito: en las pruebas, spyOn(db, "getProductos")
- * reemplaza el metodo del objeto. Una funcion exportada suelta no se puede
- * espiar, porque el empaquetador la deja de solo lectura.
+ * DOS TIPOS DE DATOS, DOS ESTRATEGIAS
+ *
+ *   Catalogo (productos, categorias, etiquetas, regiones). Es publico y lo usa
+ *   casi toda pantalla de la tienda. Se pide UNA vez al abrir la aplicacion
+ *   (cargarCatalogo, cuatro solicitudes en paralelo) y se guarda en memoria.
+ *   Despues se lee de forma sincronica, sin esperar a la red en cada render.
+ *   Cuando el administrador crea, edita o elimina, la respuesta del servidor
+ *   actualiza esa copia; tras una compra se vuelve a pedir el stock.
+ *
+ *   Datos privados (usuarios, ordenes). Requieren sesion y cambian seguido.
+ *   No se guardan: cada pantalla los pide al abrirse (metodos asincronicos).
+ *
+ * Las escrituras devuelven { ok, mensaje, dato, errores }. "errores" trae los
+ * mensajes por campo que manda el backend, para mostrarlos junto a cada input.
+ *
+ * Es un objeto para que las pruebas puedan reemplazar metodos con spyOn.
  */
 
-import { PRODUCTOS } from "../data/productos.js";
-import { CATEGORIAS, ETIQUETAS } from "../data/categorias.js";
-import { USUARIOS } from "../data/usuarios.js";
-import { ORDENES, ESTADOS_ORDEN } from "../data/ordenes.js";
-import { REGIONES } from "../data/regiones.js";
+import { api } from "./api.js";
+import { ESTADOS_ORDEN } from "../data/estados.js";
 
 export const CLAVES = {
   carrito: "botanik_carrito",
   cupon: "botanik_cupon",
-  sesion: "botanik_sesion",
-  productos: "botanik_productos",
-  categorias: "botanik_categorias",
-  usuarios: "botanik_usuarios",
-  ordenes: "botanik_ordenes"
+  ultimaCompra: "botanik_ultima_compra",
+  cierreSesion: "botanik_cierre_sesion",
+  haySesion: "botanik_hay_sesion"
 };
 
+/* localStorage con manejo de errores (modo privado, cuota llena). Lo usa el carrito. */
 export const Almacen = {
   leer(clave, respaldo) {
     try {
@@ -56,261 +64,203 @@ export const Almacen = {
   }
 };
 
-/* Mientras nadie haya escrito, la coleccion es el arreglo de fabrica. Se
-   devuelve una copia para que ningun componente modifique el original. */
-function leerColeccion(clave, inicial) {
-  const guardada = Almacen.leer(clave, null);
-  return Array.isArray(guardada) ? guardada : inicial.slice();
+const catalogo = {
+  productos: [],
+  categorias: [],
+  etiquetas: [],
+  regiones: []
+};
+
+function exito(mensaje, dato) {
+  return { ok: true, mensaje, dato: dato === undefined ? null : dato, errores: {} };
 }
 
-function resultado(ok, mensaje, dato) {
-  return { ok, mensaje, dato: dato || null };
+function fallo(error) {
+  return {
+    ok: false,
+    mensaje: error.mensaje || error.message || "No se pudo completar la operacion.",
+    dato: null,
+    errores: error.errores || {},
+    estado: error.estado
+  };
 }
 
-function hoyIso() {
-  const hoy = new Date();
-  return hoy.getFullYear() + "-" +
-    String(hoy.getMonth() + 1).padStart(2, "0") + "-" +
-    String(hoy.getDate()).padStart(2, "0");
+/* Ejecuta una escritura y la traduce a { ok, mensaje, ... } sin lanzar. */
+async function escribir(promesa, mensaje, alTerminar) {
+  try {
+    const dato = await promesa;
+    if (alTerminar) {
+      alTerminar(dato);
+    }
+    return exito(mensaje, dato);
+  } catch (error) {
+    return fallo(error);
+  }
+}
+
+function reemplazar(lista, campo, valor, nuevo) {
+  return lista.map((item) => (item[campo] === valor ? nuevo : item));
 }
 
 export const db = {
-  // ------------------------------------------------------------ Productos
+  // -------------------------------------------------------------- Catalogo
+  async cargarCatalogo() {
+    const [productos, categorias, etiquetas, regiones] = await Promise.all([
+      api.get("/productos"),
+      api.get("/categorias"),
+      api.get("/etiquetas"),
+      api.get("/regiones")
+    ]);
+
+    catalogo.productos = productos;
+    catalogo.categorias = categorias;
+    catalogo.etiquetas = etiquetas;
+    catalogo.regiones = regiones;
+    return catalogo;
+  },
+
+  /** Despues de una compra el stock cambio en el servidor: se vuelve a pedir. */
+  async recargarProductos() {
+    catalogo.productos = await api.get("/productos");
+    return catalogo.productos;
+  },
+
+  // ------------------------------------------------------------- Productos
   getProductos() {
-    return leerColeccion(CLAVES.productos, PRODUCTOS);
+    return catalogo.productos;
   },
 
   getProducto(codigo) {
-    return db.getProductos().find((producto) => producto.codigo === codigo) || null;
+    return catalogo.productos.find((producto) => producto.codigo === codigo) || null;
+  },
+
+  listarCriticos() {
+    return api.get("/productos/criticos");
   },
 
   crearProducto(producto) {
-    const productos = db.getProductos();
-
-    if (productos.some((item) => item.codigo === producto.codigo)) {
-      return resultado(false, "Ya existe un producto con el codigo " + producto.codigo + ".");
-    }
-
-    productos.push(producto);
-    Almacen.escribir(CLAVES.productos, productos);
-    return resultado(true, "Producto creado.", producto);
+    return escribir(api.post("/productos", producto), "Producto creado.", (creado) => {
+      catalogo.productos = [...catalogo.productos, creado];
+    });
   },
 
-  actualizarProducto(codigo, cambios) {
-    const productos = db.getProductos();
-    const indice = productos.findIndex((item) => item.codigo === codigo);
-
-    if (indice === -1) {
-      return resultado(false, "El producto " + codigo + " no existe.");
-    }
-
-    productos[indice] = { ...productos[indice], ...cambios, codigo };
-    Almacen.escribir(CLAVES.productos, productos);
-    return resultado(true, "Producto actualizado.", productos[indice]);
+  actualizarProducto(codigo, producto) {
+    return escribir(api.put("/productos/" + encodeURIComponent(codigo), producto), "Producto actualizado.", (actualizado) => {
+      catalogo.productos = reemplazar(catalogo.productos, "codigo", codigo, actualizado);
+    });
   },
 
   eliminarProducto(codigo) {
-    const productos = db.getProductos();
-    const restantes = productos.filter((item) => item.codigo !== codigo);
-
-    if (restantes.length === productos.length) {
-      return resultado(false, "El producto " + codigo + " no existe.");
-    }
-
-    Almacen.escribir(CLAVES.productos, restantes);
-    return resultado(true, "Producto eliminado.");
-  },
-
-  /* Una venta confirmada descuenta lo vendido. Nunca deja el stock negativo. */
-  descontarStock(lineas) {
-    const productos = db.getProductos().map((producto) => {
-      const linea = lineas.find((item) => item.codigo === producto.codigo);
-      return linea ? { ...producto, stock: Math.max(0, producto.stock - linea.cantidad) } : producto;
+    return escribir(api.eliminar("/productos/" + encodeURIComponent(codigo)), "Producto eliminado.", () => {
+      catalogo.productos = catalogo.productos.filter((producto) => producto.codigo !== codigo);
     });
-
-    Almacen.escribir(CLAVES.productos, productos);
   },
 
-  // ----------------------------------------------------------- Categorias
+  // ------------------------------------------------------------ Categorias
   getCategorias() {
-    return leerColeccion(CLAVES.categorias, CATEGORIAS);
+    return catalogo.categorias;
   },
 
   getCategoria(id) {
-    return db.getCategorias().find((categoria) => categoria.id === id) || null;
+    return catalogo.categorias.find((categoria) => categoria.id === id) || null;
   },
 
   crearCategoria(categoria) {
-    const categorias = db.getCategorias();
-
-    if (categorias.some((item) => item.id === categoria.id)) {
-      return resultado(false, "Ya existe una categoria con el identificador " + categoria.id + ".");
-    }
-
-    categorias.push({ subcategorias: [], ...categoria });
-    Almacen.escribir(CLAVES.categorias, categorias);
-    return resultado(true, "Categoria creada.", categoria);
+    return escribir(api.post("/categorias", categoria), "Categoria creada.", (creada) => {
+      catalogo.categorias = [...catalogo.categorias, creada];
+    });
   },
 
-  actualizarCategoria(id, cambios) {
-    const categorias = db.getCategorias();
-    const indice = categorias.findIndex((item) => item.id === id);
-
-    if (indice === -1) {
-      return resultado(false, "La categoria no existe.");
-    }
-
-    categorias[indice] = { ...categorias[indice], ...cambios, id };
-    Almacen.escribir(CLAVES.categorias, categorias);
-    return resultado(true, "Categoria actualizada.", categorias[indice]);
+  actualizarCategoria(id, categoria) {
+    return escribir(api.put("/categorias/" + encodeURIComponent(id), categoria), "Categoria actualizada.", (actualizada) => {
+      catalogo.categorias = reemplazar(catalogo.categorias, "id", id, actualizada);
+    });
   },
 
-  /* Una categoria con productos no se elimina: dejaria productos huerfanos. */
   eliminarCategoria(id) {
-    if (db.getProductos().some((producto) => producto.categoria === id)) {
-      return resultado(false, "No se puede eliminar: hay productos en esa categoria.");
-    }
-
-    Almacen.escribir(CLAVES.categorias, db.getCategorias().filter((item) => item.id !== id));
-    return resultado(true, "Categoria eliminada.");
+    return escribir(api.eliminar("/categorias/" + encodeURIComponent(id)), "Categoria eliminada.", () => {
+      catalogo.categorias = catalogo.categorias.filter((categoria) => categoria.id !== id);
+      catalogo.etiquetas = catalogo.etiquetas.filter((etiqueta) => etiqueta.categoria !== id);
+    });
   },
 
   getEtiquetas() {
-    return ETIQUETAS;
+    return catalogo.etiquetas;
   },
 
-  // ------------------------------------------------------------- Usuarios
-  getUsuarios() {
-    return leerColeccion(CLAVES.usuarios, USUARIOS);
+  // -------------------------------------------------------------- Regiones
+  getRegiones() {
+    return catalogo.regiones;
   },
 
-  getUsuario(run) {
-    return db.getUsuarios().find((usuario) => usuario.run === run) || null;
+  getComunas(idRegion) {
+    const region = catalogo.regiones.find((item) => item.id === idRegion);
+    return region ? region.comunas : [];
   },
 
-  buscarUsuarioPorCorreo(correo) {
-    const buscado = String(correo).trim().toLowerCase();
-    return db.getUsuarios().find((usuario) => usuario.correo.toLowerCase() === buscado) || null;
+  // -------------------------------------------------------------- Usuarios
+  listarUsuarios() {
+    return api.get("/usuarios");
+  },
+
+  obtenerUsuario(run) {
+    return api.get("/usuarios/" + encodeURIComponent(run));
+  },
+
+  ordenesDeUsuario(run) {
+    return api.get("/usuarios/" + encodeURIComponent(run) + "/boletas");
   },
 
   crearUsuario(usuario) {
-    const usuarios = db.getUsuarios();
-
-    if (usuarios.some((item) => item.run === usuario.run)) {
-      return resultado(false, "Ya existe un usuario con ese RUN.");
-    }
-
-    if (db.buscarUsuarioPorCorreo(usuario.correo)) {
-      return resultado(false, "Ya existe un usuario con ese correo.");
-    }
-
-    usuarios.push(usuario);
-    Almacen.escribir(CLAVES.usuarios, usuarios);
-    return resultado(true, "Usuario creado.", usuario);
+    return escribir(api.post("/usuarios", usuario), "Usuario creado.");
   },
 
-  actualizarUsuario(run, cambios) {
-    const usuarios = db.getUsuarios();
-    const indice = usuarios.findIndex((item) => item.run === run);
-
-    if (indice === -1) {
-      return resultado(false, "El usuario no existe.");
-    }
-
-    const otroConCorreo = usuarios.find((item) =>
-      item.run !== run && cambios.correo && item.correo.toLowerCase() === cambios.correo.toLowerCase());
-
-    if (otroConCorreo) {
-      return resultado(false, "Ya existe otro usuario con ese correo.");
-    }
-
-    usuarios[indice] = { ...usuarios[indice], ...cambios, run };
-    Almacen.escribir(CLAVES.usuarios, usuarios);
-    return resultado(true, "Usuario actualizado.", usuarios[indice]);
+  actualizarUsuario(run, usuario) {
+    return escribir(api.put("/usuarios/" + encodeURIComponent(run), usuario), "Usuario actualizado.");
   },
 
   eliminarUsuario(run) {
-    const usuarios = db.getUsuarios();
-    const restantes = usuarios.filter((item) => item.run !== run);
-
-    if (restantes.length === usuarios.length) {
-      return resultado(false, "El usuario no existe.");
-    }
-
-    Almacen.escribir(CLAVES.usuarios, restantes);
-    return resultado(true, "Usuario eliminado.");
+    return escribir(api.eliminar("/usuarios/" + encodeURIComponent(run)), "Usuario eliminado.");
   },
 
-  // -------------------------------------------------------------- Ordenes
-  getOrdenes() {
-    return leerColeccion(CLAVES.ordenes, ORDENES);
-  },
-
-  getOrden(numero) {
-    return db.getOrdenes().find((orden) => orden.numero === numero) || null;
-  },
-
-  getOrdenesDeCliente(run) {
-    return db.getOrdenes().filter((orden) => orden.clienteRun === run);
-  },
-
+  // ---------------------------------------------------- Ordenes (boletas)
   getEstadosOrden() {
     return ESTADOS_ORDEN;
   },
 
-  /* Numero correlativo a partir del mayor existente: ORD-1012 -> ORD-1013. */
-  siguienteNumeroOrden() {
-    const mayor = db.getOrdenes().reduce((maximo, orden) => {
-      const numero = Number(String(orden.numero).replace(/[^0-9]/g, ""));
-      return Number.isFinite(numero) && numero > maximo ? numero : maximo;
-    }, 1000);
-
-    return "ORD-" + (mayor + 1);
+  listarOrdenes() {
+    return api.get("/boletas");
   },
 
-  /* La orden congela nombre y precio de cada linea: es un registro historico y
-     no puede cambiar porque despues alguien edite el catalogo. */
-  crearOrden(datos) {
-    const ordenes = db.getOrdenes();
-    const orden = {
-      numero: db.siguienteNumeroOrden(),
-      fecha: hoyIso(),
-      estado: "pendiente",
-      ...datos
-    };
-
-    ordenes.push(orden);
-    Almacen.escribir(CLAVES.ordenes, ordenes);
-    return resultado(true, "Orden registrada.", orden);
+  obtenerOrden(numero) {
+    return api.get("/boletas/" + encodeURIComponent(numero));
   },
 
-  actualizarOrden(numero, cambios) {
-    const ordenes = db.getOrdenes();
-    const indice = ordenes.findIndex((item) => item.numero === numero);
+  cambiarEstadoOrden(numero, estado) {
+    return escribir(api.patch("/boletas/" + encodeURIComponent(numero) + "/estado", { estado }), "Estado actualizado.");
+  },
 
-    if (indice === -1) {
-      return resultado(false, "La orden no existe.");
+  /** Registra una compra. El servidor calcula precios, descuento y numero. */
+  crearOrden(compra) {
+    return escribir(api.post("/boletas", compra), "Compra registrada.");
+  },
+
+  /* La ultima compra se guarda en la pestana para que la pagina de compra
+     exitosa se pueda recargar: un invitado no tiene permiso para pedirla a la API. */
+  guardarUltimaCompra(orden) {
+    try {
+      sessionStorage.setItem(CLAVES.ultimaCompra, JSON.stringify(orden));
+    } catch (error) {
+      // Sin almacenamiento la pagina igual funciona mientras no se recargue.
     }
-
-    ordenes[indice] = { ...ordenes[indice], ...cambios, numero };
-    Almacen.escribir(CLAVES.ordenes, ordenes);
-    return resultado(true, "Orden actualizada.", ordenes[indice]);
   },
 
-  // ------------------------------------------------------------- Regiones
-  getRegiones() {
-    return REGIONES;
-  },
-
-  getComunas(idRegion) {
-    const region = REGIONES.find((item) => item.id === idRegion);
-    return region ? region.comunas : [];
-  },
-
-  // -------------------------------------------------------------- General
-  /* Borra lo que escribio el administrador y vuelve a los datos de fabrica. */
-  restaurar() {
-    [CLAVES.productos, CLAVES.categorias, CLAVES.usuarios, CLAVES.ordenes]
-      .forEach((clave) => Almacen.borrar(clave));
+  ultimaCompra(numero) {
+    try {
+      const orden = JSON.parse(sessionStorage.getItem(CLAVES.ultimaCompra));
+      return orden && orden.numero === numero ? orden : null;
+    } catch (error) {
+      return null;
+    }
   }
 };
