@@ -13,6 +13,7 @@ import { useSesion } from "../context/SesionContext.jsx";
 import { useCarrito } from "../context/CarritoContext.jsx";
 import { db } from "../services/db.js";
 import { formatearPrecio } from "../services/formato.js";
+import { inicioAdmin } from "../services/permisos.js";
 
 function claseEnlace({ isActive }) {
   return "nav-link" + (isActive ? " activo" : "");
@@ -30,9 +31,11 @@ export default function Navbar() {
     navegar("/productos?buscar=" + encodeURIComponent(busqueda.trim()));
   }
 
-  function salir() {
-    cerrarSesion();
+  /* Primero se sale de la pagina actual y despues se cierra la sesion: al reves,
+     la ruta protegida alcanzaria a mandar al login con un destino viejo. */
+  async function salir() {
     navegar("/");
+    await cerrarSesion();
   }
 
   return (
@@ -85,7 +88,7 @@ export default function Navbar() {
                 <>
                   <li className="nav-item"><span className="nav-link">Hola, {usuario.nombre}</span></li>
                   {puedeEntrarAdmin && (
-                    <li className="nav-item"><Link className="nav-link" to="/admin">Administracion</Link></li>
+                    <li className="nav-item"><Link className="nav-link" to={inicioAdmin(usuario)}>Administracion</Link></li>
                   )}
                   <li className="nav-item"><button className="nav-link" type="button" onClick={salir}>Cerrar sesion</button></li>
                 </>
