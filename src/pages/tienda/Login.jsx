@@ -5,15 +5,16 @@
  * vuelve a pintar el input con ese valor. Los errores tambien son estado y solo
  * se muestran cuando existen.
  *
- * Sin servidor no hay verificacion real de credenciales (ERS 3.3.2): se
- * comprueba que la cuenta exista y que la contrasena cumpla el largo.
+ * Primero se validan formato y largo en el navegador (respuesta inmediata, sin
+ * viajar al servidor). Si pasan, las credenciales se verifican en la API, que
+ * compara la contrasena contra el hash BCrypt y devuelve el JWT.
  */
 
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import CampoTexto from "../../components/CampoTexto.jsx";
 import { Validaciones, validarFormulario } from "../../services/validaciones.js";
-import { db } from "../../services/db.js";
+import { destinoSegunPerfil } from "../../services/permisos.js";
 import { useSesion } from "../../context/SesionContext.jsx";
 import { useNotificacion } from "../../context/NotificacionContext.jsx";
 
@@ -22,13 +23,11 @@ const REGLAS = {
   contrasena: Validaciones.contrasena
 };
 
-function destinoSegunPerfil(tipo) {
-  return tipo === "administrador" || tipo === "vendedor" ? "/admin" : "/";
-}
-
 export default function Login() {
   const [valores, setValores] = useState({ correo: "", contrasena: "" });
   const [errores, setErrores] = useState({});
+  const [errorGeneral, setErrorGeneral] = useState("");
+  const [enviando, setEnviando] = useState(false);
   const { iniciarSesion } = useSesion();
   const { notificar } = useNotificacion();
   const navegar = useNavigate();
@@ -38,29 +37,31 @@ export default function Login() {
     setValores({ ...valores, [campo]: valor });
   }
 
-  function enviar(evento) {
+  async function enviar(evento) {
     evento.preventDefault();
     const encontrados = validarFormulario(valores, REGLAS);
+    setErrorGeneral("");
 
     if (Object.keys(encontrados).length > 0) {
       setErrores(encontrados);
       return;
     }
 
-    const usuario = db.buscarUsuarioPorCorreo(valores.correo);
-
-    if (!usuario) {
-      setErrores({ correo: "No existe una cuenta registrada con ese correo." });
-      return;
-    }
-
     setErrores({});
-    iniciarSesion(usuario);
-    notificar("Bienvenido de vuelta, " + usuario.nombre + ".", "exito");
+    setEnviando(true);
 
-    // Si llego desde una pagina protegida o desde el checkout, vuelve ahi.
-    const pedido = ubicacion.state && ubicacion.state.destino;
-    navegar(pedido || destinoSegunPerfil(usuario.tipo));
+    try {
+      const usuario = await iniciarSesion(valores.correo.trim().toLowerCase(), valores.contrasena);
+      notificar("Bienvenido de vuelta, " + usuario.nombre + ".", "exito");
+
+      // Si llego desde una pagina protegida o desde el checkout, vuelve ahi.
+      const pedido = ubicacion.state && ubicacion.state.destino;
+      navegar(pedido || destinoSegunPerfil(usuario));
+    } catch (error) {
+      // El servidor responde lo mismo si el correo no existe o la contrasena es incorrecta.
+      setErrorGeneral(error.mensaje || "No se pudo iniciar sesion.");
+      setEnviando(false);
+    }
   }
 
   return (
@@ -77,7 +78,11 @@ export default function Login() {
               <CampoTexto id="correo" label="Correo electronico" type="email" obligatorio maxLength="100" autoComplete="email" value={valores.correo} onChange={cambiar} error={errores.correo} />
               <CampoTexto id="contrasena" label="Contrasena" type="password" obligatorio maxLength="10" autoComplete="current-password" ayuda="Entre 4 y 10 caracteres." value={valores.contrasena} onChange={cambiar} error={errores.contrasena} />
 
-              <button className="btn btn-primary btn-lg w-100" type="submit">Entrar</button>
+              {errorGeneral && <div className="alert alert-danger py-2" role="alert">{errorGeneral}</div>}
+
+              <button className="btn btn-primary btn-lg w-100" type="submit" disabled={enviando}>
+                {enviando ? "Entrando..." : "Entrar"}
+              </button>
 
               <p className="text-center mt-3 mb-0">
                 No tienes cuenta? <Link to="/registro">Registrate</Link>
@@ -88,7 +93,7 @@ export default function Login() {
           <section className="mt-4">
             <div className="alert alert-warning mb-0">
               <h2 className="h6">Cuentas de prueba</h2>
-              <p className="small mb-2">No hay servidor, por lo que no se verifican contrasenas: basta que el correo exista y que la contrasena cumpla el largo.</p>
+              <p className="small mb-2">Todas usan la contrasena <code>botanik123</code>.</p>
               <ul className="small mb-0 ps-3">
                 <li>Administrador: <code>camila.rojas@profesor.duoc.cl</code></li>
                 <li>Vendedor: <code>v.cortes@duoc.cl</code></li>
