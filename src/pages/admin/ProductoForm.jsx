@@ -79,6 +79,7 @@ export default function ProductoForm() {
 
   const [valores, setValores] = useState(existente ? aFormulario(existente) : VACIO);
   const [errores, setErrores] = useState({});
+  const [guardando, setGuardando] = useState(false);
 
   if (editando && !existente) {
     return (
@@ -112,7 +113,7 @@ export default function ProductoForm() {
     }));
   }
 
-  function guardar(evento) {
+  async function guardar(evento) {
     evento.preventDefault();
     const encontrados = validarFormulario(valores, REGLAS);
     setErrores(encontrados);
@@ -133,14 +134,19 @@ export default function ProductoForm() {
       imagen: valores.imagen.trim()
     };
 
+    setGuardando(true);
     const respuesta = editando
-      ? db.actualizarProducto(codigo, producto)
-      : db.crearProducto(producto);
+      ? await db.actualizarProducto(codigo, producto)
+      : await db.crearProducto(producto);
+    setGuardando(false);
 
     notificar(respuesta.mensaje, respuesta.ok ? "exito" : "error");
 
     if (respuesta.ok) {
       navegar("/admin/productos");
+    } else {
+      // Errores que solo puede detectar el servidor (codigo repetido, etiqueta ajena...).
+      setErrores(respuesta.errores);
     }
   }
 
@@ -234,7 +240,7 @@ export default function ProductoForm() {
 
         <div className="bt-admin-acciones-form">
           <Link className="btn btn-outline-secondary" to="/admin/productos">Cancelar</Link>
-          <button className="btn btn-primary" type="submit">{editando ? "Guardar cambios" : "Crear producto"}</button>
+          <button className="btn btn-primary" type="submit" disabled={guardando}>{editando ? "Guardar cambios" : "Crear producto"}</button>
         </div>
       </form>
     </>

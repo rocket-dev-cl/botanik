@@ -2,7 +2,8 @@
  * Botanik — Tabla de productos del administrador.
  *
  * La comparten el listado completo y el de productos criticos. Recibe los
- * productos ya filtrados por props; si llega onEliminar muestra las acciones.
+ * productos ya filtrados por props. "Ver" esta siempre; "Editar" y "Eliminar"
+ * solo si puedeEditar (y onEliminar) llegan: para el vendedor no existen.
  */
 
 import { Link } from "react-router-dom";
@@ -29,13 +30,13 @@ export default function TablaProductos({ productos, puedeEditar, onEliminar }) {
             <th scope="col" className="bt-num">Precio</th>
             <th scope="col" className="bt-num">Stock</th>
             <th scope="col" className="bt-num">Critico</th>
-            {puedeEditar && <th scope="col" className="text-end">Acciones</th>}
+            <th scope="col" className="text-end">Acciones</th>
           </tr>
         </thead>
         <tbody>
           {productos.length === 0 && (
             <tr>
-              <td colSpan={puedeEditar ? 7 : 6} className="text-center text-body-secondary">Ningun producto coincide con la busqueda.</td>
+              <td colSpan="7" className="text-center text-body-secondary">Ningun producto coincide con la busqueda.</td>
             </tr>
           )}
           {productos.map((producto) => (
@@ -52,16 +53,17 @@ export default function TablaProductos({ productos, puedeEditar, onEliminar }) {
               </td>
               <td className="bt-num">{producto.stock}</td>
               <td className="bt-num">{producto.stockCritico ?? "-"}</td>
-              {puedeEditar && (
-                <td>
-                  <div className="bt-acciones">
+              <td>
+                <div className="bt-acciones">
+                  <Link className="btn btn-outline-secondary btn-sm" to={"/admin/productos/" + producto.codigo}>Ver</Link>
+                  {puedeEditar && (
                     <Link className="btn btn-outline-primary btn-sm" to={"/admin/productos/" + producto.codigo + "/editar"}>Editar</Link>
-                    {onEliminar && (
-                      <button className="btn btn-outline-danger btn-sm" type="button" onClick={() => onEliminar(producto)}>Eliminar</button>
-                    )}
-                  </div>
-                </td>
-              )}
+                  )}
+                  {puedeEditar && onEliminar && (
+                    <button className="btn btn-outline-danger btn-sm" type="button" onClick={() => onEliminar(producto)}>Eliminar</button>
+                  )}
+                </div>
+              </td>
             </tr>
           ))}
         </tbody>

@@ -2,8 +2,11 @@
  * Botanik — Listado de productos del administrador.
  *
  * Estado del componente: el texto buscado, la categoria elegida y el producto
- * que se esta por eliminar. La lista no se guarda en el estado: se lee de db en
- * cada render y se filtra, asi siempre muestra lo ultimo guardado.
+ * que se esta por eliminar. La lista sale del catalogo ya cargado desde la API
+ * y se filtra en cada render.
+ *
+ * Lo ven administrador y vendedor. Crear, editar y eliminar solo se dibujan
+ * con el permiso "productos.gestionar"; el vendedor solo tiene "Ver".
  */
 
 import { useState } from "react";
@@ -16,7 +19,8 @@ import TablaProductos from "./TablaProductos.jsx";
 import { coincide } from "./utilidades.js";
 
 export default function Productos() {
-  const { esAdministrador } = useSesion();
+  const { puede } = useSesion();
+  const puedeGestionar = puede("productos.gestionar");
   const { notificar } = useNotificacion();
   const [busqueda, setBusqueda] = useState("");
   const [categoria, setCategoria] = useState("");
@@ -26,10 +30,11 @@ export default function Productos() {
     (categoria === "" || producto.categoria === categoria) &&
     coincide(producto, ["codigo", "nombre"], busqueda));
 
-  function eliminar() {
-    const respuesta = db.eliminarProducto(porEliminar.codigo);
-    notificar(respuesta.mensaje, respuesta.ok ? "exito" : "error");
+  async function eliminar() {
+    const codigo = porEliminar.codigo;
     setPorEliminar(null);
+    const respuesta = await db.eliminarProducto(codigo);
+    notificar(respuesta.mensaje, respuesta.ok ? "exito" : "error");
   }
 
   return (
@@ -39,7 +44,7 @@ export default function Productos() {
           <h1>Productos</h1>
           <p className="text-body-secondary mb-0">Catalogo completo de la tienda.</p>
         </div>
-        {esAdministrador && <Link className="btn btn-primary" to="/admin/productos/nuevo">Nuevo producto</Link>}
+        {puedeGestionar && <Link className="btn btn-primary" to="/admin/productos/nuevo">Nuevo producto</Link>}
       </div>
 
       <form className="row g-2 mb-3" onSubmit={(evento) => evento.preventDefault()}>
@@ -58,7 +63,7 @@ export default function Productos() {
         </div>
       </form>
 
-      <TablaProductos productos={productos} puedeEditar={esAdministrador} onEliminar={setPorEliminar} />
+      <TablaProductos productos={productos} puedeEditar={puedeGestionar} onEliminar={setPorEliminar} />
       <p className="text-body-secondary small" role="status">{productos.length} productos</p>
 
       <ModalConfirmacion

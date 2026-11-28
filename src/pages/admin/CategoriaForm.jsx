@@ -43,6 +43,7 @@ export default function CategoriaForm() {
     subcategorias: existente ? existente.subcategorias.map((sub) => sub.nombre).join(", ") : ""
   });
   const [errores, setErrores] = useState({});
+  const [guardando, setGuardando] = useState(false);
 
   if (editando && !existente) {
     return (
@@ -57,7 +58,7 @@ export default function CategoriaForm() {
     setValores((actuales) => ({ ...actuales, [campo]: valor }));
   }
 
-  function guardar(evento) {
+  async function guardar(evento) {
     evento.preventDefault();
     const encontrados = validarFormulario(valores, REGLAS);
     setErrores(encontrados);
@@ -76,14 +77,18 @@ export default function CategoriaForm() {
         .map((nombre) => ({ id: aIdentificador(nombre), nombre }))
     };
 
+    setGuardando(true);
     const respuesta = editando
-      ? db.actualizarCategoria(id, categoria)
-      : db.crearCategoria(categoria);
+      ? await db.actualizarCategoria(id, categoria)
+      : await db.crearCategoria(categoria);
+    setGuardando(false);
 
     notificar(respuesta.mensaje, respuesta.ok ? "exito" : "error");
 
     if (respuesta.ok) {
       navegar("/admin/categorias");
+    } else {
+      setErrores(respuesta.errores);
     }
   }
 
@@ -119,7 +124,7 @@ export default function CategoriaForm() {
 
         <div className="bt-admin-acciones-form">
           <Link className="btn btn-outline-secondary" to="/admin/categorias">Cancelar</Link>
-          <button className="btn btn-primary" type="submit">{editando ? "Guardar cambios" : "Crear categoria"}</button>
+          <button className="btn btn-primary" type="submit" disabled={guardando}>{editando ? "Guardar cambios" : "Crear categoria"}</button>
         </div>
       </form>
     </>
