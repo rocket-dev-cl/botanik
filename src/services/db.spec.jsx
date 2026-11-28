@@ -1,78 +1,74 @@
 /**
- * Pruebas de la fuente de datos (CRUD).
- * Cada prueba parte de los datos de fabrica: se limpia localStorage antes.
+ * Pruebas de la fuente de datos (db.js).
+ *
+ * Mock: spyOn sobre los metodos de api reemplaza al servidor. Se verifica que
+ * db llame al endpoint correcto, mantenga al dia la copia del catalogo y
+ * traduzca los errores a { ok, mensaje, errores } para los formularios.
  */
 
-import { db, CLAVES } from "./db.js";
+import { db } from "./db.js";
+import { api, ErrorApi } from "./api.js";
 
-describe("db (fuente de datos simulada)", () => {
-  beforeEach(() => {
-    localStorage.clear();
+const CATALOGO = {
+  "/productos": [{ codigo: "PL-001", nombre: "Monstera deliciosa", precio: 24990, stock: 18, categoria: "plantas" }],
+  "/categorias": [{ id: "plantas", nombre: "Plantas", subcategorias: [{ id: "interior", nombre: "Interior" }] }],
+  "/etiquetas": [{ id: "suculenta", nombre: "Suculenta", categoria: "plantas", eje: "tipo" }],
+  "/regiones": [{ id: "13", nombre: "Metropolitana", comunas: [{ id: "13101", nombre: "Santiago" }] }]
+};
+
+describe("db (capa de datos sobre la API)", () => {
+  beforeEach(async () => {
+    spyOn(api, "get").and.callFake((ruta) => Promise.resolve(CATALOGO[ruta]));
+    await db.cargarCatalogo();
   });
 
-  afterAll(() => {
-    localStorage.clear();
-  });
-
-  it("lee el catalogo de fabrica cuando no hay nada guardado", () => {
-    expect(db.getProductos().length).toBe(46);
+  it("carga el catalogo con cuatro solicitudes y lo deja disponible sin esperar", () => {
+    expect(api.get).toHaveBeenCalledTimes(4);
     expect(db.getProducto("PL-001").nombre).toBe("Monstera deliciosa");
+    expect(db.getCategoria("plantas").subcategorias.length).toBe(1);
+    expect(db.getComunas("13")[0].nombre).toBe("Santiago");
   });
 
-  it("crea un producto y lo escribe en localStorage", () => {
-    // Mock: se espia setItem para comprobar que se persistio sin depender del navegador.
-    spyOn(Storage.prototype, "setItem").and.callThrough();
+  it("al crear un producto lo envia por POST y lo agrega a la copia local", async () => {
+    const nuevo = { codigo: "PL-999", nombre: "Prueba", precio: 1000, stock: 3, categoria: "plantas" };
+    spyOn(api, "post").and.returnValue(Promise.resolve(nuevo));
 
-    const respuesta = db.crearProducto({ codigo: "PL-999", nombre: "Prueba", precio: 1000, stock: 3, categoria: "plantas" });
+    const respuesta = await db.crearProducto(nuevo);
 
+    expect(api.post).toHaveBeenCalledWith("/productos", nuevo);
     expect(respuesta.ok).toBeTrue();
-    expect(Storage.prototype.setItem).toHaveBeenCalledWith(CLAVES.productos, jasmine.any(String));
     expect(db.getProducto("PL-999")).not.toBeNull();
   });
 
-  it("no permite repetir el codigo de un producto", () => {
-    const respuesta = db.crearProducto({ codigo: "PL-001", nombre: "Duplicado" });
+  it("si la API rechaza, devuelve el mensaje y los errores por campo sin tocar el catalogo", async () => {
+    spyOn(api, "post").and.returnValue(Promise.reject(
+      new ErrorApi(409, "Ya existe un producto con el codigo PL-001.", { codigo: "Ya existe un producto con el codigo PL-001." })));
+
+    const respuesta = await db.crearProducto({ codigo: "PL-001" });
+
     expect(respuesta.ok).toBeFalse();
+    expect(respuesta.errores.codigo).toContain("Ya existe");
+    expect(db.getProductos().length).toBe(1);
   });
 
-  it("actualiza y elimina un producto", () => {
-    db.actualizarProducto("PL-001", { precio: 1 });
+  it("actualiza y elimina en la API y en la copia local", async () => {
+    spyOn(api, "put").and.returnValue(Promise.resolve({ ...CATALOGO["/productos"][0], precio: 1 }));
+    spyOn(api, "eliminar").and.returnValue(Promise.resolve(null));
+
+    await db.actualizarProducto("PL-001", { precio: 1 });
     expect(db.getProducto("PL-001").precio).toBe(1);
 
-    db.eliminarProducto("PL-001");
+    await db.eliminarProducto("PL-001");
+    expect(api.eliminar).toHaveBeenCalledWith("/productos/PL-001");
     expect(db.getProducto("PL-001")).toBeNull();
   });
 
-  it("crea una orden con numero correlativo y descuenta el stock", () => {
-    const stockAntes = db.getProducto("PL-001").stock;
-    const numeroEsperado = db.siguienteNumeroOrden();
+  it("cambia el estado de una orden con PATCH", async () => {
+    spyOn(api, "patch").and.returnValue(Promise.resolve({ numero: "ORD-1001", estado: "despachada" }));
 
-    const { dato } = db.crearOrden({ lineas: [{ codigo: "PL-001", cantidad: 2 }] });
-    db.descontarStock(dato.lineas);
+    const respuesta = await db.cambiarEstadoOrden("ORD-1001", "despachada");
 
-    expect(dato.numero).toBe(numeroEsperado);
-    expect(db.getProducto("PL-001").stock).toBe(stockAntes - 2);
-  });
-  it("no permite repetir RUN ni correo al crear usuarios", () => {
-    const base = { run: "111111111", nombre: "Ana", apellidos: "Paz", correo: "ana.paz@gmail.com", tipo: "cliente" };
-
-    expect(db.crearUsuario(base).ok).toBeTrue();
-    expect(db.crearUsuario({ ...base, correo: "otra@gmail.com" }).ok).toBeFalse();
-    expect(db.crearUsuario({ ...base, run: "222222222" }).ok).toBeFalse();
-    expect(db.buscarUsuarioPorCorreo("ANA.PAZ@gmail.com").run).toBe("111111111");
-  });
-
-  it("no elimina una categoria que todavia tiene productos", () => {
-    expect(db.eliminarCategoria("plantas").ok).toBeFalse();
-
-    db.crearCategoria({ id: "semillas", nombre: "Semillas" });
-    expect(db.eliminarCategoria("semillas").ok).toBeTrue();
-  });
-
-  it("restaurar vuelve a los datos de fabrica", () => {
-    db.eliminarProducto("PL-001");
-    db.restaurar();
-
-    expect(db.getProducto("PL-001")).not.toBeNull();
+    expect(api.patch).toHaveBeenCalledWith("/boletas/ORD-1001/estado", { estado: "despachada" });
+    expect(respuesta.dato.estado).toBe("despachada");
   });
 });
