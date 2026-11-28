@@ -22,3 +22,7 @@ coverage/
 # Nunca versionar el proyecto comprimido
 *.zip
 *.rar
+
+# Variables de entorno locales
+.env
+.env.local
