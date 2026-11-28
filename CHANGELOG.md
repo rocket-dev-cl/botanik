@@ -3,6 +3,40 @@
 Registro de cambios relevantes del proyecto Botanik.
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
+## [3.0.0] — Entrega 3
+
+### Cambiado
+- `src/services/db.js` dejó de simular una base de datos con `localStorage`:
+  ahora es la capa que habla con la API REST de Spring Boot. Mantiene su interfaz.
+  El catálogo se carga una vez y se guarda en memoria; usuarios y órdenes se
+  piden al abrir cada pantalla.
+- La sesión usa JWT: token de acceso en memoria y token de renovación en una
+  cookie `httpOnly`. La sesión sobrevive a la recarga y se renueva sola.
+- El inicio de sesión verifica la contraseña en el servidor. El registro crea la
+  cuenta en la base de datos y deja la sesión iniciada.
+- El checkout envía la compra a la API, que calcula precios, descuento y stock.
+- El vendedor solo ve Órdenes y Productos (lista y detalle), como pide el Anexo 1.
+  El dashboard, los productos críticos y el perfil pasan a ser del administrador.
+- El formulario de usuarios del administrador incluye la contraseña.
+
+### Agregado
+- `src/services/api.js`: cliente HTTP con `fetch`, renovación automática del
+  token y errores por campo.
+- `src/services/permisos.js`: matriz de permisos por perfil, usada por las rutas,
+  el menú y los botones.
+- `src/services/useCarga.js` y `EstadoCarga`: carga de datos con indicador y
+  reintento.
+- Vista de detalle de producto del administrador, de solo lectura.
+- Proxy de Vite hacia `http://localhost:8080`.
+- Pruebas del cliente HTTP, de los permisos, de las rutas protegidas y del menú
+  del administrador.
+
+### Eliminado
+- `src/data/productos.js`, `categorias.js`, `usuarios.js`, `ordenes.js` y
+  `regiones.js`: los datos viven ahora en MySQL.
+- El botón «Restaurar datos» del dashboard, que solo tenía sentido con
+  `localStorage`.
+
 ## [2.0.0] — Entrega 2
 
 ### Cambiado
