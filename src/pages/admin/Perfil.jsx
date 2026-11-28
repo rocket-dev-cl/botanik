@@ -1,9 +1,14 @@
 /**
  * Botanik — Perfil del usuario que inicio sesion.
  *
- * Se leen los datos completos desde db (la sesion solo guarda la identidad).
- * El RUN, el correo y el perfil no se cambian aca: se ven, pero los edita un
+ * Los datos ya estan en la sesion: la API los entrego al iniciar sesion. El
+ * RUN, el correo y el perfil no se cambian aca: se ven, pero los edita un
  * administrador desde el mantenedor de usuarios.
+ *
+ * Se guarda con PUT /api/v1/usuarios/{run}. El backend lo permite porque el
+ * RUN de la URL coincide con el del token (regla "administrador o el propio
+ * usuario"), y aunque se enviara otro perfil, no deja que nadie se cambie el
+ * suyo.
  */
 
 import { useState } from "react";
@@ -23,24 +28,24 @@ const REGLAS = {
 };
 
 export default function Perfil() {
-  const { usuario: sesion, iniciarSesion } = useSesion();
+  const { usuario: sesion, actualizarDatos } = useSesion();
   const { notificar } = useNotificacion();
-  const registrado = db.getUsuario(sesion.run) || sesion;
 
   const [valores, setValores] = useState({
-    nombre: registrado.nombre || "",
-    apellidos: registrado.apellidos || "",
-    region: registrado.region || "",
-    comuna: registrado.comuna || "",
-    direccion: registrado.direccion || ""
+    nombre: sesion.nombre || "",
+    apellidos: sesion.apellidos || "",
+    region: sesion.region || "",
+    comuna: sesion.comuna || "",
+    direccion: sesion.direccion || ""
   });
   const [errores, setErrores] = useState({});
+  const [guardando, setGuardando] = useState(false);
 
   function cambiar(campo, valor) {
     setValores((actuales) => ({ ...actuales, [campo]: valor }));
   }
 
-  function guardar(evento) {
+  async function guardar(evento) {
     evento.preventDefault();
     const encontrados = validarFormulario(valores, REGLAS);
     setErrores(encontrados);
@@ -49,12 +54,16 @@ export default function Perfil() {
       return;
     }
 
-    const respuesta = db.actualizarUsuario(sesion.run, valores);
+    setGuardando(true);
+    const respuesta = await db.actualizarUsuario(sesion.run, { ...sesion, ...valores });
+    setGuardando(false);
     notificar(respuesta.mensaje, respuesta.ok ? "exito" : "error");
 
-    // El nombre tambien vive en la sesion: se actualiza para que el menu lo refleje.
     if (respuesta.ok) {
-      iniciarSesion(respuesta.dato);
+      // El nombre tambien se muestra en el menu: se actualiza la sesion.
+      actualizarDatos(respuesta.dato);
+    } else {
+      setErrores(respuesta.errores);
     }
   }
 
@@ -64,7 +73,7 @@ export default function Perfil() {
         <div>
           <h1>Mi perfil</h1>
           <p className="text-body-secondary mb-0">
-            {registrado.correo} &middot; RUN {registrado.run} &middot; <span className={"bt-perfil bt-perfil-" + registrado.tipo}>{registrado.tipo}</span>
+            {sesion.correo} &middot; RUN {sesion.run} &middot; <span className={"bt-perfil bt-perfil-" + sesion.tipo}>{sesion.tipo}</span>
           </p>
         </div>
       </div>
@@ -82,7 +91,7 @@ export default function Perfil() {
         <CampoTexto id="direccion" label="Direccion" value={valores.direccion} onChange={cambiar} error={errores.direccion} obligatorio maxLength="300" />
 
         <div className="bt-admin-acciones-form">
-          <button className="btn btn-primary" type="submit">Guardar cambios</button>
+          <button className="btn btn-primary" type="submit" disabled={guardando}>{guardando ? "Guardando..." : "Guardar cambios"}</button>
         </div>
       </form>
     </>
