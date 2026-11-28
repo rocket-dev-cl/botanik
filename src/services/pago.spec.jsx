@@ -1,6 +1,6 @@
 /**
- * Pruebas del pago simulado. Se usan los datos de fabrica: localStorage se
- * limpia antes de cada prueba.
+ * Pruebas del pago. Mock: spyOn(db, "crearOrden") reemplaza la llamada a
+ * POST /api/v1/boletas, asi no se crean boletas reales.
  */
 
 import { pago } from "./pago.js";
@@ -11,38 +11,49 @@ const CLIENTE = {
   calle: "Los Crisantemos 123", departamento: "603", region: "13", comuna: "13101", indicaciones: ""
 };
 
-function compra(cantidad, simularRechazo = false) {
+function compra(simularRechazo = false) {
   return {
     cliente: CLIENTE,
-    lineas: [{ codigo: "PL-001", nombre: "Monstera deliciosa", precio: 24990, cantidad }],
-    cupon: null, subtotal: 24990 * cantidad, descuento: 0, total: 24990 * cantidad,
+    lineas: [{ codigo: "PL-001", nombre: "Monstera deliciosa", precio: 24990, cantidad: 2 }],
+    cupon: { codigo: "BOTANIK10" },
     simularRechazo
   };
 }
 
 describe("pago.procesar", () => {
-  beforeEach(() => localStorage.clear());
-  afterAll(() => localStorage.clear());
+  beforeEach(() => {
+    spyOn(db, "recargarProductos").and.returnValue(Promise.resolve([]));
+    spyOn(db, "guardarUltimaCompra");
+  });
 
-  it("aprueba la compra, registra la orden y descuenta el stock", () => {
-    const stock = db.getProducto("PL-001").stock;
-    const respuesta = pago.procesar(compra(2));
+  it("envia a la API solo codigo y cantidad, nunca el precio", async () => {
+    spyOn(db, "crearOrden").and.returnValue(Promise.resolve({ ok: true, dato: { numero: "ORD-1013" } }));
+
+    const respuesta = await pago.procesar(compra());
 
     expect(respuesta.ok).toBeTrue();
-    expect(db.getOrden(respuesta.orden.numero).direccion).toBe("Los Crisantemos 123, 603");
-    expect(db.getProducto("PL-001").stock).toBe(stock - 2);
+    const enviada = db.crearOrden.calls.mostRecent().args[0];
+    expect(enviada.lineas).toEqual([{ codigo: "PL-001", cantidad: 2 }]);
+    expect(enviada.direccion).toBe("Los Crisantemos 123, 603");
+    expect(enviada.cupon).toBe("BOTANIK10");
+    expect(db.recargarProductos).toHaveBeenCalled();
   });
 
-  it("rechaza si se pide simular el rechazo y no crea la orden", () => {
-    const ordenes = db.getOrdenes().length;
-    const respuesta = pago.procesar(compra(1, true));
+  it("si se simula el rechazo no llama a la API", async () => {
+    spyOn(db, "crearOrden");
+
+    const respuesta = await pago.procesar(compra(true));
 
     expect(respuesta.ok).toBeFalse();
-    expect(db.getOrdenes().length).toBe(ordenes);
+    expect(db.crearOrden).not.toHaveBeenCalled();
   });
 
-  it("rechaza si no queda stock suficiente", () => {
-    const respuesta = pago.procesar(compra(9999));
+  it("si la API responde sin stock, el pago se rechaza con ese motivo", async () => {
+    spyOn(db, "crearOrden").and.returnValue(Promise.resolve({
+      ok: false, mensaje: "No queda stock suficiente de Monstera deliciosa. Disponible: 1."
+    }));
+
+    const respuesta = await pago.procesar(compra());
 
     expect(respuesta.ok).toBeFalse();
     expect(respuesta.motivo).toContain("stock");
