@@ -1,19 +1,25 @@
 /**
  * Botanik — Panel principal del administrador (Figura 9).
- *
- * Tres indicadores y accesos directos a cada seccion. Los productos salen del
- * catalogo ya cargado; ordenes y usuarios se piden a la API al abrir el panel,
- * las dos solicitudes en paralelo. Los accesos se filtran por permiso, igual
- * que el menu lateral.
  */
 
 import { Link } from "react-router-dom";
+import {
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip
+} from "recharts";
 import { db } from "../../services/db.js";
 import { formatearPrecio } from "../../services/formato.js";
 import { useCarga } from "../../services/useCarga.js";
 import { useSesion } from "../../context/SesionContext.jsx";
 import EstadoCarga from "../../components/EstadoCarga.jsx";
-import { enStockCritico } from "./utilidades.js";
+import { enStockCritico, nombreCategoria } from "./utilidades.js";
 
 const ACCESOS = [
   { ruta: "/admin/ordenes", titulo: "Ordenes", texto: "Gestion y seguimiento de las ordenes de compra.", permiso: "ordenes.ver" },
@@ -25,6 +31,8 @@ const ACCESOS = [
   { ruta: "/admin/perfil", titulo: "Perfil", texto: "Tus datos personales y de contacto.", permiso: "perfil.editar" },
   { ruta: "/", titulo: "Tienda", texto: "Ver la tienda tal como la ve un cliente.", permiso: "admin.entrar" }
 ];
+
+const COLORES = ["#2d6a4f", "#52b788", "#95d5b2", "#ffc107", "#dc3545"];
 
 export default function Dashboard() {
   const { usuario, puede } = useSesion();
@@ -38,6 +46,27 @@ export default function Dashboard() {
     .filter((orden) => orden.estado !== "cancelada")
     .reduce((suma, orden) => suma + orden.total, 0);
   const stockTotal = productos.reduce((suma, producto) => suma + Number(producto.stock), 0);
+
+  // Datos para gráfico de stock por categoría
+  const stockPorCategoria = Object.entries(
+    productos.reduce((acc, prod) => {
+      const cat = prod.categoria || "sin-categoria";
+      acc[cat] = (acc[cat] || 0) + Number(prod.stock);
+      return acc;
+    }, {})
+  ).map(([id, stock]) => ({
+    categoria: nombreCategoria(id),
+    stock
+  }));
+
+  // Datos para gráfico circular de órdenes
+  const ordenesPorEstado = db
+    .getEstadosOrden()
+    .map((estado) => ({
+      nombre: estado.nombre,
+      valor: ordenes.filter((o) => o.estado === estado.id).length
+    }))
+    .filter((item) => item.valor > 0);
 
   return (
     <>
@@ -56,29 +85,87 @@ export default function Dashboard() {
       )}
 
       <EstadoCarga cargando={carga.cargando} error={carga.error} onReintentar={carga.recargar} texto="Cargando indicadores...">
-      <section aria-labelledby="tituloIndicadores">
-        <h2 className="visually-hidden" id="tituloIndicadores">Indicadores</h2>
-        <div className="row g-3">
-          <div className="col-12 col-md-4">
-            <div className="bt-tarjeta-indicador">
-              <strong>{ordenes.length}</strong>
-              <span>compras &middot; {formatearPrecio(totalVendido)} vendidos</span>
+        <section aria-labelledby="tituloIndicadores">
+          <h2 className="visually-hidden" id="tituloIndicadores">Indicadores</h2>
+          <div className="row g-3">
+            <div className="col-12 col-md-4">
+              <div className="bt-tarjeta-indicador">
+                <strong>{ordenes.length}</strong>
+                <span>compras &middot; {formatearPrecio(totalVendido)} vendidos</span>
+              </div>
+            </div>
+            <div className="col-12 col-md-4">
+              <div className="bt-tarjeta-indicador">
+                <strong>{productos.length}</strong>
+                <span>productos &middot; {stockTotal} unidades en inventario</span>
+              </div>
+            </div>
+            <div className="col-12 col-md-4">
+              <div className="bt-tarjeta-indicador">
+                <strong>{usuarios.length}</strong>
+                <span>usuarios registrados</span>
+              </div>
             </div>
           </div>
-          <div className="col-12 col-md-4">
-            <div className="bt-tarjeta-indicador">
-              <strong>{productos.length}</strong>
-              <span>productos &middot; {stockTotal} unidades en inventario</span>
+        </section>
+
+        {/* Vista rápida en gráficos */}
+        <section className="mt-4" aria-label="Resumen grafico">
+          <div className="row g-3">
+            <div className="col-12 col-lg-7">
+              <div className="bt-tarjeta-indicador h-100">
+                <div className="d-flex justify-content-between align-items-center mb-2">
+                  <h2 className="h6 mb-0">Inventario por categoria (unidades)</h2>
+                  <Link className="small" to="/admin/productos">Ver catalogo</Link>
+                </div>
+                <div style={{ width: "100%", height: 210 }}>
+                  <ResponsiveContainer>
+                    <BarChart data={stockPorCategoria} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
+                      <XAxis dataKey="categoria" tick={{ fontSize: 12 }} />
+                      <YAxis tick={{ fontSize: 12 }} />
+                      <Tooltip formatter={(val) => [`${val} unidades`, "Stock"]} />
+                      <Bar dataKey="stock" fill="#2d6a4f" radius={[5, 5, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </div>
+
+            <div className="col-12 col-lg-5">
+              <div className="bt-tarjeta-indicador h-100">
+                <div className="d-flex justify-content-between align-items-center mb-2">
+                  <h2 className="h6 mb-0">Estado de ordenes</h2>
+                  <Link className="small" to="/admin/reportes">Ver reportes</Link>
+                </div>
+                {ordenesPorEstado.length === 0 ? (
+                  <p className="text-body-secondary small my-auto">Aun no hay ordenes registradas.</p>
+                ) : (
+                  <div style={{ width: "100%", height: 210 }}>
+                    <ResponsiveContainer>
+                      <PieChart>
+                        <Pie
+                          data={ordenesPorEstado}
+                          dataKey="valor"
+                          nameKey="nombre"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={45}
+                          outerRadius={75}
+                          paddingAngle={3}
+                        >
+                          {ordenesPorEstado.map((_, idx) => (
+                            <Cell key={idx} fill={COLORES[idx % COLORES.length]} />
+                          ))}
+                        </Pie>
+                        <Tooltip formatter={(val, name) => [`${val} ordenes`, name]} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-          <div className="col-12 col-md-4">
-            <div className="bt-tarjeta-indicador">
-              <strong>{usuarios.length}</strong>
-              <span>usuarios registrados</span>
-            </div>
-          </div>
-        </div>
-      </section>
+        </section>
       </EstadoCarga>
 
       <section className="mt-5" aria-labelledby="tituloAccesos">
